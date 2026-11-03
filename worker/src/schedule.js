@@ -48,8 +48,9 @@ export function formatDate(wall) {
 export const formatInterval = ({ start, end }) =>
   `${formatTime(start)} — ${formatTime(end)}`
 
-export function getGroup(house, fallback) {
-  return house?.sub_type_reason?.[0] ?? fallback
+// The house status from DTEK says which outage group the house belongs to.
+export function getGroup(house) {
+  return house?.sub_type_reason?.[0]
 }
 
 // DTEK keys days by the unix timestamp of Kyiv midnight.

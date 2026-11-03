@@ -1,5 +1,28 @@
-import { addChat, getChats, getState, putState, putStateIfVersion, removeChat } from "./db.js"
-import { formatDay, formatNow, HELP_TEXT, NO_DATA_TEXT, START_TEXT } from "./messages.js"
+import {
+  addChat,
+  getAddress,
+  getAddresses,
+  getChat,
+  getChatsForAddress,
+  getState,
+  putState,
+  putStateIfVersion,
+  removeChat,
+  setChatAddress,
+} from "./db.js"
+import {
+  addressChosenText,
+  addressKeyboard,
+  addressTitle,
+  COMMANDS,
+  formatDay,
+  formatNow,
+  HELP_TEXT,
+  NO_ADDRESSES_TEXT,
+  NO_DATA_TEXT,
+  PICK_ADDRESS_TEXT,
+  START_TEXT,
+} from "./messages.js"
 import { planNotifications } from "./notify.js"
 import { DAY, getGroup, startOfDay, toWall } from "./schedule.js"
 import { callTelegram, sendMessage } from "./telegram.js"
@@ -10,31 +33,77 @@ const SCRAPE_CRON = "*/20 * * * *"
 const isAuthorized = (request, secret) =>
   Boolean(secret) && request.headers.get("Authorization") === `Bearer ${secret}`
 
+// The schedule is shared by all addresses; the house status (and with it the
+// outage group) is per address.
+async function getSnapshot(db, addressId) {
+  const [{ value: fact }, { value: houses }] = await Promise.all([
+    getState(db, "fact"),
+    getState(db, "houses"),
+  ])
+  const house = houses?.[addressId]?.house ?? null
+  if (!fact || !getGroup(house)) return null
+  return { fact: fact.fact, house, receivedAt: fact.receivedAt }
+}
+
+async function addressPicker(env, text, currentId) {
+  const addresses = await getAddresses(env.DB)
+  if (!addresses.length) return { text: `${text}\n\n${NO_ADDRESSES_TEXT}` }
+  return {
+    text: `${text}\n\n${PICK_ADDRESS_TEXT}`,
+    replyMarkup: addressKeyboard(addresses, currentId),
+  }
+}
+
 async function handleCommand(env, chatId, text) {
   const command = text.trim().split(/\s+/)[0].split("@")[0].toLowerCase()
 
   if (command === "/start") {
     await addChat(env.DB, chatId)
-    return START_TEXT
+    const chat = await getChat(env.DB, chatId)
+    return addressPicker(env, START_TEXT, chat?.address_id)
   }
 
-  const { value: snapshot } = await getState(env.DB, "snapshot")
+  const chat = await getChat(env.DB, chatId)
+  if (command === "/address") return addressPicker(env, "", chat?.address_id)
+  if (!["/today", "/tomorrow", "/now"].includes(command)) return { text: HELP_TEXT }
+
+  const address = chat?.address_id && (await getAddress(env.DB, chat.address_id))
+  if (!address) return addressPicker(env, "Спочатку обери адресу.")
+
+  const snapshot = await getSnapshot(env.DB, address.id)
+  if (!snapshot) return { text: NO_DATA_TEXT }
+
   const now = toWall()
-  const group = getGroup(snapshot?.house, env.GROUP)
+  const group = getGroup(snapshot.house)
+  const body =
+    command === "/now"
+      ? formatNow({ snapshot, group, now })
+      : command === "/today"
+        ? formatDay({ snapshot, group, day: startOfDay(now), title: "на сьогодні" })
+        : formatDay({ snapshot, group, day: startOfDay(now) + DAY, title: "на завтра" })
 
-  switch (command) {
-    case "/today":
-      if (!snapshot) return NO_DATA_TEXT
-      return formatDay({ snapshot, group, day: startOfDay(now), title: "на сьогодні" })
-    case "/tomorrow":
-      if (!snapshot) return NO_DATA_TEXT
-      return formatDay({ snapshot, group, day: startOfDay(now) + DAY, title: "на завтра" })
-    case "/now":
-      if (!snapshot) return NO_DATA_TEXT
-      return formatNow({ snapshot, group, now })
-    default:
-      return HELP_TEXT
-  }
+  return { text: `${addressTitle(address.label)}\n${body}` }
+}
+
+async function handleAddressChoice(env, query) {
+  const answer = (text) =>
+    callTelegram(env, "answerCallbackQuery", { callback_query_id: query.id, text })
+
+  const match = /^address:(\d+)$/.exec(query.data ?? "")
+  const message = query.message
+  if (!match || !message) return answer()
+
+  const address = await getAddress(env.DB, Number(match[1]))
+  if (!address) return answer("Адресу не знайдено")
+
+  await setChatAddress(env.DB, message.chat.id, address.id)
+  await answer("Адресу збережено")
+  await callTelegram(env, "editMessageText", {
+    chat_id: message.chat.id,
+    message_id: message.message_id,
+    text: addressChosenText(address.label),
+    parse_mode: "HTML",
+  })
 }
 
 async function handleWebhook(request, env) {
@@ -44,16 +113,29 @@ async function handleWebhook(request, env) {
   }
 
   const update = await request.json()
-  const message = update.message
-  if (message?.text) {
-    try {
-      await sendMessage(env, message.chat.id, await handleCommand(env, message.chat.id, message.text))
-    } catch (error) {
-      // Telegram retries non-2xx answers forever, so log and still return 200.
-      console.error("Command failed:", error)
+  try {
+    if (update.callback_query) {
+      await handleAddressChoice(env, update.callback_query)
+    } else if (update.message?.text) {
+      const chatId = update.message.chat.id
+      const { text, replyMarkup } = await handleCommand(env, chatId, update.message.text)
+      await sendMessage(env, chatId, text.trim(), replyMarkup)
     }
+  } catch (error) {
+    // Telegram retries non-2xx answers forever, so log and still return 200.
+    console.error("Update failed:", error)
   }
   return new Response("OK")
+}
+
+// The scraper asks which houses to look up.
+async function handleAddresses(request, env) {
+  if (!isAuthorized(request, env.INGEST_SECRET)) {
+    return new Response("Forbidden", { status: 403 })
+  }
+
+  const addresses = await getAddresses(env.DB)
+  return Response.json(addresses.map(({ id, city, street, house }) => ({ id, city, street, house })))
 }
 
 async function handleIngest(request, env) {
@@ -61,17 +143,13 @@ async function handleIngest(request, env) {
     return new Response("Forbidden", { status: 403 })
   }
 
-  const { fact, house, houseUpdatedAt } = await request.json()
-  if (!fact?.data || typeof fact.update !== "string") {
+  const { fact, houses } = await request.json()
+  if (!fact?.data || typeof fact.update !== "string" || typeof houses !== "object") {
     return new Response("Bad payload", { status: 400 })
   }
 
-  await putState(env.DB, "snapshot", {
-    fact,
-    house: house ?? null,
-    houseUpdatedAt: houseUpdatedAt ?? null,
-    receivedAt: new Date().toISOString(),
-  })
+  await putState(env.DB, "fact", { fact, receivedAt: new Date().toISOString() })
+  await putState(env.DB, "houses", houses ?? {})
   await runChecks(env)
   return new Response("OK")
 }
@@ -81,17 +159,18 @@ async function handleSetup(request, env) {
     return new Response("Forbidden", { status: 403 })
   }
 
-  const result = await callTelegram(env, "setWebhook", {
+  const webhook = await callTelegram(env, "setWebhook", {
     url: new URL("/webhook", request.url).toString(),
     secret_token: env.WEBHOOK_SECRET,
-    allowed_updates: ["message"],
+    allowed_updates: ["message", "callback_query"],
     drop_pending_updates: true,
   })
-  return Response.json(result)
+  const commands = await callTelegram(env, "setMyCommands", { commands: COMMANDS })
+  return Response.json({ webhook, commands })
 }
 
-async function broadcast(env, messages) {
-  for (const chatId of await getChats(env.DB)) {
+async function broadcast(env, chatIds, messages) {
+  for (const chatId of chatIds) {
     for (const text of messages) {
       const result = await sendMessage(env, chatId, text)
       if (result.error_code === 403) {
@@ -105,23 +184,28 @@ async function broadcast(env, messages) {
 }
 
 async function runChecks(env) {
-  const { value: snapshot } = await getState(env.DB, "snapshot")
-  if (!snapshot) return
+  const now = toWall()
 
-  const stored = await getState(env.DB, "flags")
-  const { messages, flags } = planNotifications({
-    snapshot,
-    flags: stored.value,
-    group: getGroup(snapshot.house, env.GROUP),
-    now: toWall(),
-  })
+  for (const { id } of await getAddresses(env.DB)) {
+    const snapshot = await getSnapshot(env.DB, id)
+    if (!snapshot) continue
 
-  if (JSON.stringify(flags) === JSON.stringify(stored.value)) return
-  const saved = await putStateIfVersion(env.DB, "flags", flags, stored.version)
-  // Another run saved the flags first and has already sent these messages.
-  if (!saved || !messages.length) return
+    const key = `flags:${id}`
+    const stored = await getState(env.DB, key)
+    const { messages, flags } = planNotifications({
+      snapshot,
+      flags: stored.value,
+      group: getGroup(snapshot.house),
+      now,
+    })
 
-  await broadcast(env, messages)
+    if (JSON.stringify(flags) === JSON.stringify(stored.value)) continue
+    const saved = await putStateIfVersion(env.DB, key, flags, stored.version)
+    // Another run saved the flags first and has already sent these messages.
+    if (!saved || !messages.length) continue
+
+    await broadcast(env, await getChatsForAddress(env.DB, id), messages)
+  }
 }
 
 // Starts the GitHub Actions scraper. GitHub's own cron is often late, so the
@@ -149,6 +233,7 @@ export default {
 
     if (request.method === "POST" && pathname === "/webhook") return handleWebhook(request, env)
     if (request.method === "POST" && pathname === "/ingest") return handleIngest(request, env)
+    if (request.method === "GET" && pathname === "/addresses") return handleAddresses(request, env)
     if (request.method === "POST" && pathname === "/setup") return handleSetup(request, env)
     return new Response("Not found", { status: 404 })
   },

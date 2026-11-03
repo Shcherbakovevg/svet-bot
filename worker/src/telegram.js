@@ -10,11 +10,12 @@ export async function callTelegram(env, method, body) {
   return response.json()
 }
 
-export function sendMessage(env, chatId, text) {
+export function sendMessage(env, chatId, text, replyMarkup) {
   return callTelegram(env, "sendMessage", {
     chat_id: chatId,
     text,
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },
+    reply_markup: replyMarkup,
   })
 }

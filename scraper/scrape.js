@@ -2,20 +2,33 @@ import { chromium } from "playwright"
 
 const SHUTDOWNS_PAGE =
   process.env.SHUTDOWNS_PAGE ?? "https://www.dtek-dnem.com.ua/ua/shutdowns"
-const { CITY, STREET, HOUSE, INGEST_URL, INGEST_SECRET } = process.env
+const { INGEST_URL, INGEST_SECRET } = process.env
 
 const RETRIES_MAX_COUNT = 3
 const RETRIES_TIMEOUT = 10000
 
 function checkEnv() {
-  const missing = ["CITY", "STREET", "HOUSE", "INGEST_URL", "INGEST_SECRET"]
-    .filter((name) => !process.env[name])
+  const missing = ["INGEST_URL", "INGEST_SECRET"].filter((name) => !process.env[name])
   if (missing.length) throw Error(`Missing env: ${missing.join(", ")}`)
 }
 
-// Opens the shutdowns page like a regular visitor and asks for the house
-// status the same way the page's own address form does.
-async function scrape() {
+async function callBot(path, options = {}) {
+  const response = await fetch(new URL(path, INGEST_URL), {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${INGEST_SECRET}`,
+    },
+  })
+  if (!response.ok) {
+    throw Error(`${path} failed: HTTP ${response.status} ${await response.text()}`)
+  }
+  return response
+}
+
+// Opens the shutdowns page like a regular visitor and asks for house statuses
+// the same way the page's own address form does: one request per street.
+async function scrape(addresses) {
   const browser = await chromium.launch({ headless: true })
 
   try {
@@ -27,40 +40,52 @@ async function scrape() {
       { timeout: 30000 },
     )
 
-    return await page.evaluate(
-      ({ city, street, house }) =>
+    return await page.evaluate(async (addresses) => {
+      const ajaxUrl = document.querySelector('meta[name="ajaxUrl"]').content
+      let fact = DisconSchedule.fact
+
+      const getHomeNum = (city, street) =>
         new Promise((resolve, reject) => {
-          const fact = DisconSchedule.fact
-          const ajaxUrl = document.querySelector('meta[name="ajaxUrl"]').content
           const data = [
             { name: "city", value: city },
             { name: "street", value: street },
             { name: "updateFact", value: fact.update },
           ]
-
           $.post(ajaxUrl, { method: "getHomeNum", data }, null, "JSON")
-            .done((answer) => {
-              if (!answer.result) return reject(Error("getHomeNum: result false"))
-              if (!answer.data?.[house]) return reject(Error("house not found"))
-              resolve({
-                fact: answer.fact ?? fact,
-                house: answer.data[house],
-                houseUpdatedAt: answer.updateTimestamp ?? null,
-              })
-            })
+            .done((answer) =>
+              answer.result ? resolve(answer) : reject(Error("getHomeNum: result false")),
+            )
             .fail((xhr) => reject(Error(`getHomeNum: HTTP ${xhr.status}`)))
-        }),
-      { city: CITY, street: STREET, house: HOUSE },
-    )
+        })
+
+      const streets = new Map()
+      for (const { city, street } of addresses) streets.set(`${city}\n${street}`, { city, street })
+
+      const answers = new Map()
+      for (const [key, { city, street }] of streets) {
+        const answer = await getHomeNum(city, street)
+        if (answer.fact) fact = answer.fact
+        answers.set(key, answer)
+      }
+
+      const houses = {}
+      for (const { id, city, street, house } of addresses) {
+        const answer = answers.get(`${city}\n${street}`)
+        houses[id] = answer.data?.[house]
+          ? { house: answer.data[house], updatedAt: answer.updateTimestamp ?? null }
+          : null
+      }
+      return { fact, houses }
+    }, addresses)
   } finally {
     await browser.close()
   }
 }
 
-async function scrapeWithRetries() {
+async function scrapeWithRetries(addresses) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await scrape()
+      return await scrape(addresses)
     } catch (error) {
       console.error(`❌ Scraping failed (attempt ${attempt}): ${error.message}`)
       if (attempt >= RETRIES_MAX_COUNT) throw error
@@ -72,21 +97,20 @@ async function scrapeWithRetries() {
 async function run() {
   checkEnv()
 
-  console.log("🌀 Getting DTEK data...")
-  const payload = await scrapeWithRetries()
+  const addresses = await (await callBot("/addresses")).json()
+  console.log(`🌀 Getting DTEK data for ${addresses.length} address(es)...`)
+
+  const payload = await scrapeWithRetries(addresses)
   console.log(`✅ Schedule updated by DTEK at ${payload.fact.update}`)
 
-  const response = await fetch(INGEST_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${INGEST_SECRET}`,
-    },
-    body: JSON.stringify(payload),
-  })
-  if (!response.ok) {
-    throw Error(`Ingest failed: HTTP ${response.status} ${await response.text()}`)
+  // Only ids go to the log: it is public.
+  const missing = Object.keys(payload.houses).filter((id) => !payload.houses[id])
+  if (missing.length) {
+    console.error(`⚠️ Houses not found on the DTEK site for address ids: ${missing.join(", ")}`)
+    process.exitCode = 1
   }
+
+  await callBot("/ingest", { method: "POST", body: JSON.stringify(payload) })
   console.log("🟢 Data sent to the bot.")
 }
 

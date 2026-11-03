@@ -1,25 +1,26 @@
 # ⚡️ svet-bot
 
-Telegram-бот с графиком отключений света ДТЕК для одного адреса.
+Telegram-бот с графиком отключений света ДТЕК для заранее добавленных адресов.
 
+- `/start`, `/address` — выбор адреса кнопками (на кнопках подписи вроде «Дім», сам адрес в чат не попадает).
 - `/today`, `/tomorrow` — график отключений на сегодня/завтра.
 - `/now` — есть ли свет сейчас (по фактическому статусу дома или по графику).
-- Сам пишет всем, кто нажал `/start`:
+- Сам пишет каждому чату по его адресу:
   - за час до отключения: `🪫 14:00 — 18:00`;
   - за час до включения: `🔌 Включення о 18:00`;
   - если график изменился или отключение отменили;
   - о начале, изменении и окончании аварийного отключения.
 
-Что уже отправлено, хранится флагами в D1, поэтому без изменений бот молчит.
+Что уже отправлено, хранится флагами в D1 (для каждого адреса свои), поэтому без изменений бот молчит.
 
 ## Как устроено
 
 ```
 Cloudflare Worker cron */20 ──dispatch──► GitHub Actions (Playwright)
-                                           открывает dtek-dnem.com.ua/ua/shutdowns,
-                                           берёт график группы и статус дома
+Cloudflare Worker /addresses ──список──►   открывает dtek-dnem.com.ua/ua/shutdowns,
+                                           берёт график и статус каждого дома
 Cloudflare Worker /ingest  ◄────POST────── 
-   ├─ D1: snapshot (данные), flags (что уже отправлено), chats (подписчики)
+   ├─ D1: addresses, chats (чат → адрес), state: fact, houses, flags:<id>
    ├─ cron */5: проверка «за час до отключения/включения»
    └─ /webhook: команды Telegram
 ```
@@ -50,7 +51,7 @@ npx wrangler d1 create svet-bot
 Скопируйте `database_id` из вывода в [worker/wrangler.jsonc](worker/wrangler.jsonc), а в `GITHUB_REPO` укажите `ваш-логин/svet-bot`. Затем:
 
 ```powershell
-npm run db:init
+npm run db:migrate
 npm run deploy
 ```
 
@@ -79,7 +80,8 @@ npx wrangler secret put GITHUB_TOKEN         # токен GitHub
 curl.exe -X POST https://svet-bot.<subdomain>.workers.dev/setup -H "Authorization: Bearer <INGEST_SECRET>"
 ```
 
-В ответе должно быть `"ok":true`.
+В ответе должно быть `"ok":true` и для `webhook`, и для `commands`. Команда также задаёт меню команд бота.
+После изменений в списке команд или типах апдейтов её нужно повторить.
 
 ### 5. Секреты GitHub Actions
 
@@ -87,20 +89,42 @@ curl.exe -X POST https://svet-bot.<subdomain>.workers.dev/setup -H "Authorizatio
 
 | Secret | Значение |
 |---|---|
-| `CITY` | город, как на сайте ДТЭК, например `м. Дніпро` |
-| `STREET` | улица, как на сайте ДТЭК, например `просп. Шевченка` |
-| `HOUSE` | номер дома, как на сайте ДТЭК, например `12А` |
 | `INGEST_URL` | `https://svet-bot.<subdomain>.workers.dev/ingest` |
 | `INGEST_SECRET` | тот же, что в Worker |
 
-Адрес хранится в секретах, потому что репозиторий публичный, а логи Actions видны всем.
-Названия города и улицы должны в точности совпадать с теми, что подсказывает форма на сайте ДТЭК.
+### 6. Адреса
 
-### 6. Проверка
+См. [раздел ниже](#адреса). Пока нет ни одного адреса, бот на `/start` отвечает «Адрес поки немає».
+
+### 7. Проверка
 
 1. **Actions → Scrape DTEK → Run workflow**: запуск должен быть зелёным.
-2. Напишите боту `/start`, затем `/today` и `/now`.
+2. Напишите боту `/start`, выберите адрес, затем `/today` и `/now`.
 3. Логи Worker: `npm run logs` в папке `worker`.
+
+## Адреса
+
+Адреса хранятся только в D1, в репозитории их нет: он публичный, и логи Actions видны всем (сборщик пишет в лог только id адресов).
+Город, улица и дом должны в точности совпадать с тем, что подсказывает форма на сайте ДТЭК. `label` — подпись на кнопке.
+
+```powershell
+cd worker
+
+# добавить
+npx wrangler d1 execute svet-bot --remote --command "INSERT INTO addresses (label, city, street, house) VALUES ('Дім', 'м. Дніпро', 'просп. Шевченка', '12А')"
+
+# посмотреть
+npx wrangler d1 execute svet-bot --remote --command "SELECT id, label FROM addresses"
+
+# переименовать кнопку
+npx wrangler d1 execute svet-bot --remote --command "UPDATE addresses SET label = 'Квартира' WHERE id = 1"
+
+# удалить (чаты с этим адресом попросят выбрать новый)
+npx wrangler d1 execute svet-bot --remote --command "DELETE FROM addresses WHERE id = 1"
+```
+
+Новый адрес подхватится при следующем запуске сборщика (до 20 минут) или сразу после ручного **Run workflow**.
+Если дом не найден на сайте ДТЭК, запуск в Actions станет красным с id адреса в логе.
 
 ## Локально
 
@@ -108,7 +132,7 @@ curl.exe -X POST https://svet-bot.<subdomain>.workers.dev/setup -H "Authorizatio
 # тесты логики уведомлений
 cd worker; npm test
 
-# сборщик (нужен .env в папке scraper с CITY, STREET, HOUSE, INGEST_URL, INGEST_SECRET)
+# сборщик (нужен .env в папке scraper с INGEST_URL и INGEST_SECRET)
 cd scraper; npm install; npx playwright install chromium; npm start
 ```
 

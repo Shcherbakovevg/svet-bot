@@ -10,14 +10,19 @@ import {
   toWall,
 } from "./schedule.js"
 
-const escapeHtml = (text) =>
+export const escapeHtml = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+
+export const COMMANDS = [
+  { command: "today", description: "Графік відключень на сьогодні" },
+  { command: "tomorrow", description: "Графік відключень на завтра" },
+  { command: "now", description: "Чи є світло зараз" },
+  { command: "address", description: "Змінити адресу" },
+]
 
 export const HELP_TEXT = [
   "Команди:",
-  "/today — графік відключень на сьогодні",
-  "/tomorrow — графік відключень на завтра",
-  "/now — чи є світло зараз",
+  ...COMMANDS.map(({ command, description }) => `/${command} — ${description.toLowerCase()}`),
 ].join("\n")
 
 export const START_TEXT = [
@@ -25,11 +30,24 @@ export const START_TEXT = [
   "• за годину до відключення;",
   "• за годину до включення;",
   "• якщо графік зміниться або почнеться аварійне відключення.",
-  "",
-  HELP_TEXT,
 ].join("\n")
 
-export const NO_DATA_TEXT = "⏳ Дані від ДТЕК ще не отримано, спробуй трохи пізніше."
+export const PICK_ADDRESS_TEXT = "🏠 Обери адресу:"
+export const NO_ADDRESSES_TEXT = "🏠 Адрес поки немає, спробуй пізніше."
+export const NO_DATA_TEXT = "⏳ Дані від ДТЕК для цієї адреси ще не отримано, спробуй трохи пізніше."
+
+export const addressTitle = (label) => `🏠 <b>${escapeHtml(label)}</b>`
+
+export const addressChosenText = (label) =>
+  [`✅ Адресу обрано: <b>${escapeHtml(label)}</b>`, "", HELP_TEXT].join("\n")
+
+export function addressKeyboard(addresses, currentId) {
+  return {
+    inline_keyboard: addresses.map(({ id, label }) => [
+      { text: `${id === currentId ? "✅ " : ""}${label}`, callback_data: `address:${id}` },
+    ]),
+  }
+}
 
 function footer(snapshot) {
   const received = toWall(new Date(snapshot.receivedAt))

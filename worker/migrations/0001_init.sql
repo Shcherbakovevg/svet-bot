@@ -5,8 +5,9 @@ CREATE TABLE IF NOT EXISTS chats (
 );
 
 -- Key-value state:
---   snapshot — latest data from DTEK (schedule + house status)
---   flags    — what was already announced, so nothing is sent twice
+--   fact         — latest DTEK schedule for all groups
+--   houses       — latest house status per address id
+--   flags:<id>   — what was already announced for an address
 CREATE TABLE IF NOT EXISTS state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

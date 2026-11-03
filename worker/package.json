@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "deploy": "wrangler deploy",
-    "db:init": "wrangler d1 execute svet-bot --remote --file=schema.sql",
+    "db:migrate": "wrangler d1 migrations apply svet-bot --remote",
     "logs": "wrangler tail",
     "test": "node --test"
   },
