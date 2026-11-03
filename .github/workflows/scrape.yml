@@ -1,0 +1,54 @@
+name: Scrape DTEK
+
+# Started every 20 minutes by the Cloudflare Worker (repository_dispatch).
+# Can also be run by hand from the Actions tab.
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [scrape]
+
+concurrency:
+  group: scrape
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: scraper
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: scraper/package-lock.json
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('scraper/package-lock.json') }}
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npx playwright install chromium
+
+      - name: Scrape and send to the bot
+        env:
+          CITY: ${{ secrets.CITY }}
+          STREET: ${{ secrets.STREET }}
+          HOUSE: ${{ secrets.HOUSE }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+        run: npm start

@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "svet-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2026-06-01",
+  "triggers": {
+    // */5 checks reminders, */20 starts the scraper on GitHub Actions.
+    "crons": ["*/5 * * * *", "*/20 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "svet-bot",
+      // Paste the id printed by `npx wrangler d1 create svet-bot`.
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ],
+  "vars": {
+    // Used until the first house status arrives from DTEK.
+    "GROUP": "GPV3.1",
+    // owner/repo of the GitHub repository with the scraper workflow.
+    "GITHUB_REPO": "REPLACE_WITH_OWNER/svet-bot"
+  },
+  "observability": { "enabled": true }
+}
