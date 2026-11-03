@@ -13,7 +13,9 @@ import {
 export const escapeHtml = (text) =>
   String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
 
+// Bot menu, set by /setup.
 export const COMMANDS = [
+  { command: "start", description: "Почати та обрати адресу" },
   { command: "today", description: "Графік відключень на сьогодні" },
   { command: "tomorrow", description: "Графік відключень на завтра" },
   { command: "now", description: "Чи є світло зараз" },
@@ -22,7 +24,9 @@ export const COMMANDS = [
 
 export const HELP_TEXT = [
   "Команди:",
-  ...COMMANDS.map(({ command, description }) => `/${command} — ${description.toLowerCase()}`),
+  ...COMMANDS.filter(({ command }) => command !== "start").map(
+    ({ command, description }) => `/${command} — ${description.toLowerCase()}`,
+  ),
 ].join("\n")
 
 export const START_TEXT = [
