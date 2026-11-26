@@ -103,11 +103,12 @@ async function run() {
   const payload = await scrapeWithRetries(addresses)
   console.log(`✅ Schedule updated by DTEK at ${payload.fact.update}`)
 
-  // Only ids go to the log: it is public.
+  // Only ids go to the log: it is public. A missing house is a warning, not a
+  // failure: DTEK drops houses for a while, and the bot keeps their last data.
   const missing = Object.keys(payload.houses).filter((id) => !payload.houses[id])
   if (missing.length) {
-    console.error(`⚠️ Houses not found on the DTEK site for address ids: ${missing.join(", ")}`)
-    process.exitCode = 1
+    const message = `Houses not found on the DTEK site for address ids: ${missing.join(", ")}`
+    console.log(process.env.GITHUB_ACTIONS ? `::warning::${message}` : `⚠️ ${message}`)
   }
 
   await callBot("/ingest", { method: "POST", body: JSON.stringify(payload) })

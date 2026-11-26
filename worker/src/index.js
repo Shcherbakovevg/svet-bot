@@ -10,6 +10,7 @@ import {
   removeChat,
   setChatAddress,
 } from "./db.js"
+import { mergeHouses } from "./houses.js"
 import {
   addressChosenText,
   addressKeyboard,
@@ -40,9 +41,19 @@ async function getSnapshot(db, addressId) {
     getState(db, "fact"),
     getState(db, "houses"),
   ])
-  const house = houses?.[addressId]?.house ?? null
+  const entry = houses?.[addressId]
+  const house = entry?.house ?? null
   if (!fact || !getGroup(house)) return null
-  return { fact: fact.fact, house, receivedAt: fact.receivedAt }
+  return {
+    fact: fact.fact,
+    house,
+    receivedAt: fact.receivedAt,
+    // The house was not on the DTEK site in the latest scrape; `house` is the
+    // last status received, at `houseReceivedAt` (null for data saved before
+    // that was tracked).
+    houseStale: Boolean(entry.stale),
+    houseReceivedAt: entry.receivedAt ?? null,
+  }
 }
 
 async function addressPicker(env, text, currentId) {
@@ -148,8 +159,10 @@ async function handleIngest(request, env) {
     return new Response("Bad payload", { status: 400 })
   }
 
-  await putState(env.DB, "fact", { fact, receivedAt: new Date().toISOString() })
-  await putState(env.DB, "houses", houses ?? {})
+  const receivedAt = new Date().toISOString()
+  const { value: previous } = await getState(env.DB, "houses")
+  await putState(env.DB, "fact", { fact, receivedAt })
+  await putState(env.DB, "houses", mergeHouses(previous, houses ?? {}, receivedAt))
   await runChecks(env)
   return new Response("OK")
 }

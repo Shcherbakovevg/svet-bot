@@ -24,7 +24,9 @@ export function planNotifications({ snapshot, flags, group, now }) {
     now,
     messages,
   })
-  checkEmergency({ house: snapshot.house, flags: next, messages })
+  // A stale house status says nothing about an emergency right now, so the
+  // emergency flags wait until DTEK shows the house again.
+  if (!snapshot.houseStale) checkEmergency({ house: snapshot.house, flags: next, messages })
 
   return { messages, flags: next }
 }

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { formatDay } from "../src/messages.js"
+import { mergeHouses } from "../src/houses.js"
+import { formatDay, formatNow } from "../src/messages.js"
 import { EMPTY_FLAGS, planNotifications } from "../src/notify.js"
 import { DAY, getOffIntervals } from "../src/schedule.js"
 
@@ -125,6 +126,66 @@ test("announces an emergency outage, its changes and its end", () => {
   assert.deepEqual(messages[1], [])
   assert.match(messages[2].join(), /Зміни в аварійному[\s\S]*16:00 30\.10\.2026/)
   assert.match(messages[3].join(), /завершено/)
+})
+
+test("keeps the last known house while DTEK does not show it", () => {
+  const status = (group) => ({ house: { sub_type: "", sub_type_reason: [group] }, updatedAt: "x" })
+  const first = mergeHouses(null, { 1: status("GPV1.1"), 2: status("GPV2.1") }, "T1")
+  assert.deepEqual(first, {
+    1: { ...status("GPV1.1"), receivedAt: "T1" },
+    2: { ...status("GPV2.1"), receivedAt: "T1" },
+  })
+
+  // House 2 is gone from DTEK, house 3 was never found, address 1 was deleted.
+  const second = mergeHouses(first, { 2: null, 3: null }, "T2")
+  assert.deepEqual(second, {
+    2: { ...status("GPV2.1"), receivedAt: "T1", stale: true },
+    3: null,
+  })
+
+  // House 2 is back.
+  const third = mergeHouses(second, { 2: status("GPV2.2"), 3: null }, "T3")
+  assert.deepEqual(third, { 2: { ...status("GPV2.2"), receivedAt: "T3" }, 3: null })
+})
+
+test("does not end or start an emergency on a stale house status", () => {
+  const empty = fact({ [TODAY_KEY]: day() })
+  const emergency = {
+    sub_type: "Аварійні ремонтні роботи",
+    start_date: "23:06 29.10.2026",
+    end_date: "14:25 30.10.2026",
+    sub_type_reason: [GROUP],
+  }
+  const noOutage = { sub_type: "", start_date: "", end_date: "", sub_type_reason: [GROUP] }
+  const stale = (house) => ({ ...snapshotWith(empty, house), houseStale: true })
+
+  const messages = simulate([
+    { snapshot: snapshotWith(empty, emergency), now: at(10) },
+    { snapshot: stale(emergency), now: at(10, 20) },
+    { snapshot: stale(noOutage), now: at(10, 40) },
+    { snapshot: snapshotWith(empty, noOutage), now: at(11) },
+  ])
+
+  assert.match(messages[0].join(), /Аварійне відключення/)
+  assert.deepEqual(messages[1], [])
+  assert.deepEqual(messages[2], [])
+  assert.match(messages[3].join(), /завершено/)
+})
+
+test("answers /now by the schedule and warns when the house status is stale", () => {
+  const snapshot = {
+    ...snapshotWith(fact({ [TODAY_KEY]: day(off(14, 18)) }), {
+      sub_type: "Аварійні ремонтні роботи",
+      sub_type_reason: [GROUP],
+    }),
+    houseStale: true,
+    houseReceivedAt: "2026-11-03T08:20:00Z",
+  }
+
+  const text = formatNow({ snapshot, group: GROUP, now: at(12) })
+  assert.doesNotMatch(text, /Аварійне/)
+  assert.match(text, /Світло є[\s\S]*14:00 — 18:00/)
+  assert.match(text, /не показує цей будинок[\s\S]*03\.11 10:20/)
 })
 
 test("formats a day and an unpublished tomorrow", () => {

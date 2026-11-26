@@ -53,9 +53,22 @@ export function addressKeyboard(addresses, currentId) {
   }
 }
 
+const formatReceived = (iso) => {
+  const wall = toWall(new Date(iso))
+  return `${formatDate(wall)} ${formatTime(wall)}`
+}
+
 function footer(snapshot) {
-  const received = toWall(new Date(snapshot.receivedAt))
-  return `🕐 <i>Дані оновлено: ${formatDate(received)} ${formatTime(received)}</i>`
+  const lines = [`🕐 <i>Дані оновлено: ${formatReceived(snapshot.receivedAt)}</i>`]
+  if (snapshot.houseStale) {
+    const since = snapshot.houseReceivedAt
+      ? `з даних від ${formatReceived(snapshot.houseReceivedAt)}`
+      : "з останніх отриманих даних"
+    lines.push(
+      `⚠️ <i>ДТЕК тимчасово не показує цей будинок: група відключень — ${since}, аварійні відключення поки не видно.</i>`,
+    )
+  }
+  return lines.join("\n")
 }
 
 export function formatDay({ snapshot, group, day, title }) {
@@ -87,7 +100,8 @@ export function formatNow({ snapshot, group, now }) {
   const { house } = snapshot
   const lines = []
 
-  if (house?.sub_type) {
+  // A stale status may describe an outage that is long over.
+  if (house?.sub_type && !snapshot.houseStale) {
     lines.push(
       isEmergency(house) ? "🚨 <b>Аварійне відключення</b>" : "🪫 <b>Світла немає</b>",
       escapeHtml(house.sub_type),
