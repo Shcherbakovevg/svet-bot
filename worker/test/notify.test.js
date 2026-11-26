@@ -132,20 +132,39 @@ test("keeps the last known house while DTEK does not show it", () => {
   const status = (group) => ({ house: { sub_type: "", sub_type_reason: [group] }, updatedAt: "x" })
   const first = mergeHouses(null, { 1: status("GPV1.1"), 2: status("GPV2.1") }, "T1")
   assert.deepEqual(first, {
-    1: { ...status("GPV1.1"), receivedAt: "T1" },
-    2: { ...status("GPV2.1"), receivedAt: "T1" },
+    1: { ...status("GPV1.1"), group: "GPV1.1", receivedAt: "T1" },
+    2: { ...status("GPV2.1"), group: "GPV2.1", receivedAt: "T1" },
   })
 
   // House 2 is gone from DTEK, house 3 was never found, address 1 was deleted.
   const second = mergeHouses(first, { 2: null, 3: null }, "T2")
   assert.deepEqual(second, {
-    2: { ...status("GPV2.1"), receivedAt: "T1", stale: true },
+    2: { ...status("GPV2.1"), group: "GPV2.1", receivedAt: "T1", stale: true },
     3: null,
   })
 
   // House 2 is back.
   const third = mergeHouses(second, { 2: status("GPV2.2"), 3: null }, "T3")
-  assert.deepEqual(third, { 2: { ...status("GPV2.2"), receivedAt: "T3" }, 3: null })
+  assert.deepEqual(third, { 2: { ...status("GPV2.2"), group: "GPV2.2", receivedAt: "T3" }, 3: null })
+})
+
+test("keeps the group when DTEK sends a house without it during an emergency", () => {
+  const saved = { 1: { house: { sub_type: "", sub_type_reason: [GROUP] }, receivedAt: "T1" } }
+  const emergency = {
+    house: { sub_type: "Аварійні ремонтні роботи", start_date: "18:04 26.11.2026", sub_type_reason: [] },
+  }
+
+  const merged = mergeHouses(saved, { 1: emergency }, "T2")
+  assert.deepEqual(merged[1], { ...emergency, group: GROUP, receivedAt: "T2" })
+
+  const snapshot = snapshotWith(fact({ [TODAY_KEY]: day() }), merged[1].house)
+  const { messages } = planNotifications({
+    snapshot,
+    flags: EMPTY_FLAGS,
+    group: merged[1].group,
+    now: at(18, 10),
+  })
+  assert.match(messages.join(), /Аварійне відключення[\s\S]*18:04 26\.11\.2026/)
 })
 
 test("does not end or start an emergency on a stale house status", () => {

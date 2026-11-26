@@ -43,10 +43,12 @@ async function getSnapshot(db, addressId) {
   ])
   const entry = houses?.[addressId]
   const house = entry?.house ?? null
-  if (!fact || !getGroup(house)) return null
+  const group = entry?.group ?? getGroup(house)
+  if (!fact || !group) return null
   return {
     fact: fact.fact,
     house,
+    group,
     receivedAt: fact.receivedAt,
     // The house was not on the DTEK site in the latest scrape; `house` is the
     // last status received, at `houseReceivedAt` (null for data saved before
@@ -85,7 +87,7 @@ async function handleCommand(env, chatId, text) {
   if (!snapshot) return { text: NO_DATA_TEXT }
 
   const now = toWall()
-  const group = getGroup(snapshot.house)
+  const { group } = snapshot
   const body =
     command === "/now"
       ? formatNow({ snapshot, group, now })
@@ -208,7 +210,7 @@ async function runChecks(env) {
     const { messages, flags } = planNotifications({
       snapshot,
       flags: stored.value,
-      group: getGroup(snapshot.house),
+      group: snapshot.group,
       now,
     })
 
