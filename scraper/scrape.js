@@ -75,7 +75,9 @@ async function scrape(addresses) {
           ? { house: answer.data[house], updatedAt: answer.updateTimestamp ?? null }
           : null
       }
-      return { fact, houses }
+      // Group titles as the site shows them: { "GPV3.1": "Черга 3.1", ... }.
+      const groupNames = DisconSchedule.preset?.sch_names ?? null
+      return { fact, groupNames, houses }
     }, addresses)
   } finally {
     await browser.close()

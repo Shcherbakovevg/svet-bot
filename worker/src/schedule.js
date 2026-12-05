@@ -53,6 +53,11 @@ export function getGroup(house) {
   return house?.sub_type_reason?.[0]
 }
 
+// The group title as the DTEK site shows it ("Черга 3.1", "ЦЕК 1.1"). Data
+// saved before the scraper sent the titles falls back to the number in the code.
+export const getGroupName = (group, names) =>
+  names?.[group] ?? `Черга ${group.replace(/^GPV/, "")}`
+
 // DTEK keys days by the unix timestamp of Kyiv midnight.
 function getDays(fact) {
   return Object.keys(fact?.data ?? {})

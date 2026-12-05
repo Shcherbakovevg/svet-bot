@@ -2,9 +2,9 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { mergeHouses } from "../src/houses.js"
-import { formatDay, formatNow } from "../src/messages.js"
+import { addressTitle, formatDay, formatNow, withGroup } from "../src/messages.js"
 import { EMPTY_FLAGS, planNotifications } from "../src/notify.js"
-import { DAY, getOffIntervals } from "../src/schedule.js"
+import { DAY, getGroupName, getOffIntervals } from "../src/schedule.js"
 
 const GROUP = "GPV3.1"
 // 03.11.2026 00:00 in Kyiv, as DTEK keys it.
@@ -215,4 +215,17 @@ test("formats a day and an unpublished tomorrow", () => {
 
   const tomorrow = formatDay({ snapshot, group: GROUP, day: TODAY + DAY, title: "на завтра" })
   assert.match(tomorrow, /ще не опубліковано/)
+})
+
+test("names the group as the DTEK site does", () => {
+  const names = { "GPV3.1": "Черга 3.1", "GPV1001.1": "ЦЕК 1.1" }
+  assert.equal(getGroupName("GPV1001.1", names), "ЦЕК 1.1")
+  // Data saved before the scraper sent the titles.
+  assert.equal(getGroupName("GPV3.1", null), "Черга 3.1")
+
+  assert.equal(addressTitle("Дім", "Черга 3.1"), "🏠 <b>Дім</b> · Черга 3.1")
+  assert.equal(
+    withGroup("🔌 <b>Включення о 18:00</b>", "Черга 3.1"),
+    "🔌 <b>Включення о 18:00</b>\n<i>Черга 3.1</i>",
+  )
 })

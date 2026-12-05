@@ -40,10 +40,18 @@ export const PICK_ADDRESS_TEXT = "🏠 Обери адресу:"
 export const NO_ADDRESSES_TEXT = "🏠 Адрес поки немає, спробуй пізніше."
 export const NO_DATA_TEXT = "⏳ Дані від ДТЕК для цієї адреси ще не отримано, спробуй трохи пізніше."
 
-export const addressTitle = (label) => `🏠 <b>${escapeHtml(label)}</b>`
+const groupSuffix = (groupName) => (groupName ? ` · ${escapeHtml(groupName)}` : "")
 
-export const addressChosenText = (label) =>
-  [`✅ Адресу обрано: <b>${escapeHtml(label)}</b>`, "", HELP_TEXT].join("\n")
+export const addressTitle = (label, groupName) =>
+  `🏠 <b>${escapeHtml(label)}</b>${groupSuffix(groupName)}`
+
+export const addressChosenText = (label, groupName) =>
+  [`✅ Адресу обрано: <b>${escapeHtml(label)}</b>${groupSuffix(groupName)}`, "", HELP_TEXT].join(
+    "\n",
+  )
+
+// Notifications carry no address title, so the group goes on the last line.
+export const withGroup = (text, groupName) => `${text}\n<i>${escapeHtml(groupName)}</i>`
 
 export function addressKeyboard(addresses, currentId) {
   return {
@@ -65,7 +73,7 @@ function footer(snapshot) {
       ? `з даних від ${formatReceived(snapshot.houseReceivedAt)}`
       : "з останніх отриманих даних"
     lines.push(
-      `⚠️ <i>ДТЕК тимчасово не показує цей будинок: група відключень — ${since}, аварійні відключення поки не видно.</i>`,
+      `⚠️ <i>ДТЕК тимчасово не показує цей будинок: черга відключень — ${since}, аварійні відключення поки не видно.</i>`,
     )
   }
   return lines.join("\n")

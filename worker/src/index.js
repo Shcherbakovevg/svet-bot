@@ -23,9 +23,10 @@ import {
   NO_DATA_TEXT,
   PICK_ADDRESS_TEXT,
   START_TEXT,
+  withGroup,
 } from "./messages.js"
 import { planNotifications } from "./notify.js"
-import { DAY, getGroup, startOfDay, toWall } from "./schedule.js"
+import { DAY, getGroup, getGroupName, startOfDay, toWall } from "./schedule.js"
 import { callTelegram, sendMessage } from "./telegram.js"
 
 // Must match the second cron in wrangler.jsonc.
@@ -49,6 +50,7 @@ async function getSnapshot(db, addressId) {
     fact: fact.fact,
     house,
     group,
+    groupName: getGroupName(group, fact.groupNames),
     receivedAt: fact.receivedAt,
     // The house was not on the DTEK site in the latest scrape; `house` is the
     // last status received, at `houseReceivedAt` (null for data saved before
@@ -95,7 +97,7 @@ async function handleCommand(env, chatId, text) {
         ? formatDay({ snapshot, group, day: startOfDay(now), title: "на сьогодні" })
         : formatDay({ snapshot, group, day: startOfDay(now) + DAY, title: "на завтра" })
 
-  return { text: `${addressTitle(address.label)}\n${body}` }
+  return { text: `${addressTitle(address.label, snapshot.groupName)}\n${body}` }
 }
 
 async function handleAddressChoice(env, query) {
@@ -111,10 +113,12 @@ async function handleAddressChoice(env, query) {
 
   await setChatAddress(env.DB, message.chat.id, address.id)
   await answer("Адресу збережено")
+  // No snapshot yet for a new address: the group shows up after the next scrape.
+  const snapshot = await getSnapshot(env.DB, address.id)
   await callTelegram(env, "editMessageText", {
     chat_id: message.chat.id,
     message_id: message.message_id,
-    text: addressChosenText(address.label),
+    text: addressChosenText(address.label, snapshot?.groupName),
     parse_mode: "HTML",
   })
 }
@@ -156,14 +160,19 @@ async function handleIngest(request, env) {
     return new Response("Forbidden", { status: 403 })
   }
 
-  const { fact, houses } = await request.json()
+  const { fact, groupNames, houses } = await request.json()
   if (!fact?.data || typeof fact.update !== "string" || typeof houses !== "object") {
     return new Response("Bad payload", { status: 400 })
   }
 
   const receivedAt = new Date().toISOString()
   const { value: previous } = await getState(env.DB, "houses")
-  await putState(env.DB, "fact", { fact, receivedAt })
+  await putState(env.DB, "fact", {
+    fact,
+    // Optional: an older scraper does not send the group titles.
+    groupNames: groupNames && typeof groupNames === "object" ? groupNames : null,
+    receivedAt,
+  })
   await putState(env.DB, "houses", mergeHouses(previous, houses ?? {}, receivedAt))
   await runChecks(env)
   return new Response("OK")
@@ -219,7 +228,11 @@ async function runChecks(env) {
     // Another run saved the flags first and has already sent these messages.
     if (!saved || !messages.length) continue
 
-    await broadcast(env, await getChatsForAddress(env.DB, id), messages)
+    await broadcast(
+      env,
+      await getChatsForAddress(env.DB, id),
+      messages.map((text) => withGroup(text, snapshot.groupName)),
+    )
   }
 }
 
